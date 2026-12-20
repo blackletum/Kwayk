@@ -1,47 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 VARYING vec4 lightStyle;
+
+#include "lightMap.glsl"
+#include "renderMode.glsl"
+
+float sunShadow = 1.0;
+
+// the face's own gradient: the mip level does not jump
+vec4 stripTexture(sampler2D tex, vec2 uv, int stripFrame)
+{
+    vec2 scale = vec2(1.0 / float(currentFrameCount), 1.0);
+    vec2 stripUV = vec2((fract(uv.x) + float(stripFrame)) * scale.x, uv.y);
+    return textureGrad(tex, stripUV, dFdx(uv) * scale, dFdy(uv) * scale);
+}
 
 void MAIN()
 {
-    vec4 baseColor1 = texture(colorTex1, UV1);
-    vec4 baseColor2 = texture(colorTex2, UV1);
+    vec4 baseColor1 = stripTexture(colorTex1, UV1 + uvOffset, stripFrame1);
+    vec4 baseColor2 = stripTexture(colorTex2, UV1 + uvOffset, stripFrame2);
+    float texAlpha = mix(baseColor1.a, baseColor2.a, fract(time));
 
-    vec3 blocklight = vec3(1.0);
-
-    if (useLightmap) {
-        vec4 style0 = texture(lightStyleColorTex, vec2(lightStyle.r * 255.0 / 64.0 + 1.0 / 128.0, 0.0));
-        vec4 style1 = texture(lightStyleColorTex, vec2(lightStyle.g * 255.0 / 64.0 + 1.0 / 128.0, 0.0));
-        vec4 style2 = texture(lightStyleColorTex, vec2(lightStyle.b * 255.0 / 64.0 + 1.0 / 128.0, 0.0));
-        vec4 style3 = texture(lightStyleColorTex, vec2(lightStyle.a * 255.0 / 64.0 + 1.0 / 128.0, 0.0));
-
-        float scale0 = style0.r * 255.0 + style0.g * 255.0 * 256.0;
-        float scale1 = style1.r * 255.0 + style1.g * 255.0 * 256.0;
-        float scale2 = style2.r * 255.0 + style2.g * 255.0 * 256.0;
-        float scale3 = style3.r * 255.0 + style3.g * 255.0 * 256.0;
-
-        vec3 lightmap0 = texture(lightmapColorTex, vec2(UV0.x * 0.25, UV0.y)).rgb;
-        vec3 lightmap1 = texture(lightmapColorTex, vec2((UV0.x + 1.0) * 0.25, UV0.y)).rgb;
-        vec3 lightmap2 = texture(lightmapColorTex, vec2((UV0.x + 2.0) * 0.25, UV0.y)).rgb;
-        vec3 lightmap3 = texture(lightmapColorTex, vec2((UV0.x + 3.0) * 0.25, UV0.y)).rgb;
-
-        blocklight = lightmap0 * scale0 + lightmap1 * scale1 + lightmap2 * scale2 + lightmap3 * scale3;
-        blocklight /= 128.0;
-    }
-
-    vec3 color1 = baseColor1.rgb * blocklight;
-    if (useFullbright1) {
-        vec3 fullbright1 = texture(fullbrightColorTex1, UV1).rgb;
-        color1.rgb += fullbright1;
-    }
-
-    vec3 color2 = baseColor2.rgb * blocklight;
-    if (useFullbright2) {
-        vec3 fullbright2 = texture(fullbrightColorTex2, UV1).rgb;
-        color2.rgb += fullbright2;
-    }
-
-    float blendFactor = fract(time);
-    vec3 color = mix(color1, color2, blendFactor);
-
-    BASE_COLOR = vec4(color.rgb, 1.0);
+    BASE_COLOR = vec4(1.0, 1.0, 1.0, texAlpha);
+    METALNESS = 0.0;
+    ROUGHNESS = 1.0;
+    SPECULAR_AMOUNT = 0.0;
     EMISSIVE_COLOR = emissiveColor.rgb * emissiveIntensity;
+}
+
+void AMBIENT_LIGHT()
+{
+}
+
+void DIRECTIONAL_LIGHT()
+{
+    float shade = clamp(dot(NORMAL, TO_LIGHT_DIR) * 4.0, 0.0, 1.0);
+    sunShadow = min(sunShadow, mix(1.0, SHADOW_CONTRIB, shade));
+}
+
+void POINT_LIGHT()
+{
+    DIFFUSE += LIGHT_COLOR * LIGHT_ATTENUATION * SHADOW_CONTRIB;
+}
+
+void SPOT_LIGHT()
+{
+    float facing = max(dot(NORMAL, TO_LIGHT_DIR), 0.0);
+    DIFFUSE += LIGHT_COLOR * LIGHT_ATTENUATION * spotLightShape(TO_LIGHT_DIR, SPOT_FACTOR, VIEW_MATRIX) * facing * SHADOW_CONTRIB;
+}
+
+void POST_PROCESS()
+{
+    vec4 baseColor1 = stripTexture(colorTex1, UV1 + uvOffset, stripFrame1);
+    vec4 baseColor2 = stripTexture(colorTex2, UV1 + uvOffset, stripFrame2);
+    float blendFactor = fract(time);
+    vec4 c = applyRenderMode(mix(baseColor1, baseColor2, blendFactor));
+
+    if (!hasLightmap) {
+        COLOR_SUM = vec4(applyFog(c.rgb), c.a);
+        return;
+    }
+
+    vec3 fb1 = useFullbright1 ? stripTexture(fullbrightColorTex1, UV1 + uvOffset, stripFrame1).rgb : vec3(0.0);
+    vec3 fb2 = useFullbright2 ? stripTexture(fullbrightColorTex2, UV1 + uvOffset, stripFrame2).rgb : vec3(0.0);
+
+    vec3 light = sampleBlocklight(UV0, lightStyle) * sunShadow + DIFFUSE.rgb;
+    COLOR_SUM.rgb = applyFog(c.rgb * light + mix(fb1, fb2, blendFactor) + EMISSIVE);
 }

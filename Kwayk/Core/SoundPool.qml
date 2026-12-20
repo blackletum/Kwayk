@@ -1,17 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 pragma Singleton
 
 import QtQuick
 import QtQuick3D
 import QtQuick3D.SpatialAudio
 
-import Backend
+import WebSpatialAudio
 
 QtObject {
     id: pool
 
-    readonly property int maxSlots: Qt.platform.os === "wasm" ? 12 : 24
+    readonly property int maxSlots: 128
 
     property var slots: []
+
+    property bool paused: false
+
+    property real occlusionIntensity: 0
 
     readonly property bool wasm: Qt.platform.os === "wasm"
 
@@ -20,6 +26,7 @@ QtObject {
             distanceModel: SpatialSound.ManualAttenuation
             distanceCutoff: 10000
             autoPlay: false
+            occlusionIntensity: pool.occlusionIntensity
         }
     }
 
@@ -43,8 +50,28 @@ QtObject {
         }
     }
 
+    readonly property Component fadeComponent: Component {
+        NumberAnimation {
+            property: "volume"
+            to: 0
+            duration: 40
+        }
+    }
+
     readonly property Component spatialComponent: wasm ? webSpatialComponent : nativeSpatialComponent
     readonly property Component ambientComponent: wasm ? webAmbientComponent : nativeAmbientComponent
+
+    onPausedChanged: {
+        for (const slot of slots) {
+            if (paused && slot.owner) {
+                slot.sound.pause();
+                slot.paused = true;
+            } else if (!paused && slot.paused) {
+                slot.paused = false;
+                slot.sound.play();
+            }
+        }
+    }
 
     function createSound(spatial, parentNode) {
         const component = spatial ? spatialComponent : ambientComponent;
@@ -56,7 +83,9 @@ QtObject {
         if (!sound)
             return null;
 
-        const slot = { sound, spatial, source: "", owner: null, lastUsed: 0 };
+        const slot = { sound, spatial, source: "", owner: null, lastUsed: 0, fading: false, paused: false };
+        slot.fade = fadeComponent.createObject(pool, { target: sound });
+        slot.fade.finished.connect(() => parkSlot(slot));
         slots.push(slot);
         return slot;
     }
@@ -88,20 +117,18 @@ QtObject {
     }
 
     function pickSlot(spatial, source, attenuation) {
-        let unusedSameKind = null;
-        let unusedAny = null;
+        let unused = null;
         let steal = null;
 
         for (const slot of slots) {
+            if (slot.fading)
+                continue;
+
             if (slot.owner === null) {
-                if (slot.spatial !== spatial) {
-                    if (!unusedAny)
-                        unusedAny = slot;
-                } else if (slot.source === source) {
+                if (slot.spatial === spatial && slot.source === source)
                     return slot;
-                } else if (!unusedSameKind) {
-                    unusedSameKind = slot;
-                }
+                if (!unused || slot.lastUsed < unused.lastUsed)
+                    unused = slot;
                 continue;
             }
 
@@ -109,13 +136,39 @@ QtObject {
                 steal = rankSteal(slot, steal);
         }
 
-        if (unusedSameKind)
-            return unusedSameKind;
-        if (unusedAny)
-            return unusedAny;
         if (slots.length < maxSlots)
             return null;
+        if (unused)
+            return unused;
         return steal;
+    }
+
+    function preload(source, spatial, parentNode) {
+        const record = String(source ?? "");
+        if (!record || !parentNode)
+            return;
+        if (slots.some(slot => slot.spatial === spatial && slot.source === record))
+            return;
+
+        let slot = null;
+        if (slots.length < maxSlots) {
+            slot = createSlot(spatial, parentNode);
+        } else {
+            for (const candidate of slots) {
+                if (candidate.owner !== null || candidate.fading)
+                    continue;
+                if (!slot || candidate.lastUsed < slot.lastUsed)
+                    slot = candidate;
+            }
+            if (!slot || !retuneSlot(slot, spatial, record, parentNode))
+                return;
+        }
+        if (!slot)
+            return;
+
+        slot.sound.source = record;
+        slot.source = record;
+        slot.lastUsed = Date.now();
     }
 
     function parkSlot(slot) {
@@ -124,15 +177,31 @@ QtObject {
         sound.stop();
         sound.loops = 1;
 
+        sound.volume = 1.0;
         if (slot.spatial) {
             sound.manualAttenuation = 0;
             sound.position = Qt.vector3d(0, 0, 0);
-        } else {
-            sound.volume = 1.0;
         }
 
         slot.owner = null;
+        slot.fading = false;
+        slot.paused = false;
         slot.lastUsed = Date.now();
+    }
+
+    function fadeSlot(slot) {
+        const sound = slot.sound;
+
+        sound.loops = 1;
+        sound.volume = sound.volume;
+        if (slot.spatial) {
+            sound.manualAttenuation = sound.manualAttenuation;
+            sound.position = sound.position;
+        }
+
+        slot.owner = null;
+        slot.fading = true;
+        slot.fade.restart();
     }
 
     function revokeSlot(slot) {
@@ -145,8 +214,8 @@ QtObject {
             owner.slotRevoked();
     }
 
-    function retuneSlot(slot, spatial, parentNode) {
-        if (slot.spatial === spatial)
+    function retuneSlot(slot, spatial, source, parentNode) {
+        if (slot.spatial === spatial && slot.source === source)
             return true;
 
         slot.sound.stop();
@@ -156,9 +225,12 @@ QtObject {
         slot.source = "";
 
         if (!slot.sound) {
+            slot.fade.destroy();
             slots.splice(slots.indexOf(slot), 1);
             return false;
         }
+
+        slot.fade.target = slot.sound;
 
         return true;
     }
@@ -172,14 +244,13 @@ QtObject {
         }
 
         sound.loops = Qt.binding(() => owner.loops);
+        sound.volume = Qt.binding(() => owner.volume);
 
         if (slot.spatial) {
             sound.manualAttenuation = Qt.binding(() => owner.attenuation);
             // Entities live in meters, spatial audio works in centimeters.
-            sound.position = Qt.binding(() => owner.ent ? owner.ent.position.times(100)
+            sound.position = Qt.binding(() => owner.ent ? owner.ent.position.plus(owner.offset).times(100)
                                                         : Qt.vector3d(0, 0, 0));
-        } else {
-            sound.volume = Qt.binding(() => owner.volume);
         }
 
         slot.owner = owner;
@@ -195,7 +266,7 @@ QtObject {
         let slot = pickSlot(spatial, owner.source, owner.attenuation);
         if (slot) {
             revokeSlot(slot);
-            if (!retuneSlot(slot, spatial, parentNode))
+            if (!retuneSlot(slot, spatial, owner.source, parentNode))
                 return null;
         } else {
             if (slots.length >= maxSlots)
@@ -204,6 +275,17 @@ QtObject {
             slot = createSlot(spatial, parentNode);
             if (!slot)
                 return null;
+        }
+
+        if (owner.channel !== 0) {
+            for (const used of slots) {
+                const other = used.owner;
+                if (other && other !== owner && other.ent === owner.ent && other.channel === owner.channel) {
+                    fadeSlot(used);
+                    other.slotRevoked();
+                    other.stop();
+                }
+            }
         }
 
         slot.sound.stop();

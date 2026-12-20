@@ -1,134 +1,83 @@
 # Kwayk
 
+Kwayk is a game engine written with [Qt Quick 3D](https://doc.qt.io/qt-6/qtquick3d-index.html) and QML, in the spirit of the classic Quake and Half-Life engines. Physics runs on [Jolt Physics](https://github.com/jrouwe/JoltPhysics) and monster navigation on [Recast Navigation](https://github.com/recastnavigation/recastnavigation), both through their Qt Quick 3D modules.
+
+Games are mods. Each mod is a single `Mods/<mod>.rcc` next to the executable, with all of its QML code and assets; the executable itself holds only the engine. Two mods are included:
+
+* **LQ** — Quake, played with the free [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) maps and assets instead of the original game data
+* **HL** — the Half-Life campaign, built from the game files of your own copy of Half-Life
+
 <p align="center">
-  <img src="https://img.shields.io/badge/Qt-6.9-41CD52?logo=qt" alt="Qt 6.9">
-  <img src="https://img.shields.io/badge/Platform-Desktop%20%7C%20WebAssembly-blue" alt="Platform">
-  <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
+  <img src="screenshot_lq.png" alt="LQ mod" width="49%">
+  <img src="screenshot_hl.png" alt="HL mod" width="49%">
 </p>
 
-**Kwayk** is a modern reimplementation of the classic Quake (1996) game engine using **Qt Quick 3D** and **QML**. It runs natively on desktop platforms and in web browsers via **WebAssembly**.
+## Getting Started
 
-## ✨ Features
+These instructions are for Linux. The following are required:
+* Qt 6.12 with Qt Quick 3D, Qt Spatial Audio, Qt Multimedia and Qt Image Formats
+* CMake 3.16 or later and a C++17 compiler
+* Python 3
+* Git
 
-- 🎮 **Single Player campaign** — monsters, weapons, items, and level progression
-- 🌐 **WebAssembly support** — play directly in your browser
-- 🎨 **Modern rendering** — Qt Quick 3D with decals, particles, and view-model rendering
-- 💡 **Color lightmaps** — Quake lightmaps with animated light styles and fullbright textures
-- 🔊 **3D spatial audio** — positional sound using Qt SpatialAudio (desktop) and Web Audio API (WASM)
-- ⚡ **Physics engine** — [Qt Quick 3D Jolt Physics](https://github.com/glazunov999/qtquick3djoltphysics) for accurate collision detection
-- 🧩 **Classic entity logic** — doors, platforms, teleporters, push/hurt triggers, secrets, pickups, and monster AI
-- 🖥️ **Cross-platform** — Linux, Windows, macOS, and WebAssembly
-- 📺 **Retro aesthetics** — faithful recreation of the original look and feel
+The Qt Quick 3D Jolt Physics and Qt Quick 3D Recast Navigation modules are installed into the Qt prefix. If they are not there yet, the first configure clones them from [qtquick3djoltphysics](https://github.com/glazunov999/qtquick3djoltphysics) and [qtquick3drecastnavigation](https://github.com/glazunov999/qtquick3drecastnavigation), builds and installs them.
 
-## 🗺️ Roadmap
+The `hlpak` and `q1pak` converters also need [assimp](https://github.com/assimp/assimp) and [CGAL](https://www.cgal.org/).
 
-- [x] Single Player (Episode 0 from LibreQuake)
-- [ ] Multiplayer (Deathmatch, Co-op)
-- [ ] Custom map support
-- [ ] Mod support
+On Ubuntu and Debian:
 
-## 🖼️ Screenshots
+```
+sudo apt install libassimp-dev libcgal-dev
+```
 
-![Kwayk Screenshot](Screenshot1.png)
+### Building Kwayk
 
-## 🎮 Live Demo
+Without Half-Life, only the LQ mod is built:
 
-**[▶️ Play in browser (WebAssembly)](https://glazunov999.github.io/)**
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **Qt 6.9+** with the following modules:
-  - Qt QML
-  - Qt Quick
-  - Qt Quick 3D
-  - Qt Quick 3D Private
-  - Qt Spatial Audio
-- **[Qt Quick 3D Jolt Physics](https://github.com/glazunov999/qtquick3djoltphysics)** — physics plugin for Qt Quick 3D
-- **CMake 3.16+**
-
-### Building
-
-```bash
-# Clone the repository
-git clone git@github.com:glazunov999/Kwayk.git
+```
+git clone https://github.com/glazunov999/Kwayk.git
 cd Kwayk
-
-# Configure and build
-cmake -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.9.3/gcc_64
-cmake --build build --parallel
-
-# Run
+cmake -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64 -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
 ./build/appKwayk
 ```
 
-### Building for WebAssembly
+### Building with Half-Life
 
-```bash
-# Configure with Emscripten Qt kit
-cmake -B build-wasm \
-  -DCMAKE_TOOLCHAIN_FILE=/path/to/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.9.3/wasm_singlethread
-
-cmake --build build-wasm --parallel
-
-# Serve locally
-cd build-wasm
-python3 -m http.server 8080
-# Open http://localhost:8080/appKwayk.html
-```
-
-## 🛠️ Project Structure
+Point `VALVE_DIR` at the `valve` folder of your Half-Life installation:
 
 ```
-Kwayk/
-├── Assets/           # Game assets (textures, sounds, maps)
-│   ├── images/       # UI and texture images
-│   ├── maps/         # Qt Quick 3D level data converted from BSP
-│   ├── progs/        # Model files (.mdl)
-│   └── sounds/       # Sound effects
-├── Backend/          # C++ backend modules
-│   ├── mdl.*         # Quake MDL model loader
-│   ├── cmd.*         # Console command system
-│   ├── lightstyletexture.*  # Animated Quake light styles
-│   └── webspatialaudio/  # Web Audio API implementation
-├── id1/              # Intermediate converted Quake data used by the asset pipeline
-├── Kwayk/
-│   ├── Core/         # Core game systems (rendering, audio, particles)
-│   ├── Game/         # Game logic (entities, triggers, monsters)
-│   ├── Ui/           # User interface (menus, HUD, console)
-│   └── js/           # JavaScript utilities
-└── tools/
-    └── q1pak/        # PAK file extractor and BSP converter
+cmake -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64 -DCMAKE_BUILD_TYPE=Release \
+  -DVALVE_DIR=/path/to/Half-Life/valve
+cmake --build build --parallel 4
+./build/appKwayk
 ```
 
-## 📦 Asset Conversion
+The build compiles `hlpak`, converts the maps and models with `hlpak` and Qt's `balsam`, copies the sounds and music, and packs everything into `build/Mods/HL.rcc`. The first build takes about an hour; later builds convert again only what changed. Without `VALVE_DIR` the HL mod is skipped.
 
-Converting Quake assets is a two-step process:
+## License
 
-### Step 1: Extract and convert to Collada
+Kwayk is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
 
-The `q1pak` tool extracts PAK files and converts BSP maps to Collada (.dae) format:
+### Third-party components
 
-```bash
-cd tools/q1pak
-qmake && make
-./q1pak /path/to/id1/pak0.pak -o ./output
-```
+Parts of the code are adapted from:
 
-### Step 2: Convert to Qt Quick 3D format
+* **Quake** and **QuakeC** by id Software (GPL-2.0-or-later)
+* **Xash3D FWGS** (GPL-3.0-or-later)
 
-Use Qt's `balsam` tool to convert Collada files to Qt Quick 3D meshes and QML:
+Such files name the original authors in their header, and the adapted functions in a comment.
 
-```bash
-# Convert a map
-balsam ./output/maps/lq_e0m1/lq_e0m1_map.dae -o ../../Assets/maps/lq_e0m1
+The screen-space reflections shader in `Kwayk/Core/shaders/3rdparty` is from the Qt Quick 3D examples (BSD-3-Clause, see [LICENSE](Kwayk/Core/shaders/3rdparty/LICENSE)).
 
-# The output includes:
-# - meshes/*.mesh    (binary mesh data)
-# - *.qml            (Qt Quick 3D scene)
-# - maps/*.png       (textures)
-```
+### Quake
 
-**Note:** Some manual adjustments to the generated QML may be required for proper material setup.
+Quake is a trademark of id Software. Kwayk is not affiliated with or endorsed by id Software.
+
+This repository contains no Quake game data. The LQ mod uses the free LibreQuake maps and assets, which are under the BSD-3-Clause license of the [LibreQuake](https://github.com/lavenderdotpet/LibreQuake) project. See [LICENSE](Kwayk/Mods/LQ/Assets/LICENSE). LibreQuake also includes work from the [Freedoom](Kwayk/Mods/LQ/Assets/LICENSE.Freedoom) and [Blasphemer](Kwayk/Mods/LQ/Assets/LICENSE.Blasphemer) projects, under the same kind of license.
+
+### Half-Life
+
+Half-Life is a trademark of Valve Corporation. Kwayk is not affiliated with or endorsed by Valve.
+
+This repository does not include the original Half-Life game files. The maps, models, textures, sounds and music of Half-Life are the property of Valve Corporation and are not covered by this license. To build the HL mod, use the game files of a legally obtained copy of Half-Life, for example from [Steam](https://store.steampowered.com/app/70/HalfLife/).

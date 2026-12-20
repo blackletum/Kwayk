@@ -1,9 +1,13 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WADFILE_H
 #define WADFILE_H
 
 #include <QString>
 #include <QByteArray>
 #include <QDataStream>
+#include <QDir>
 #include <QFile>
 
 class PaletteFile;
@@ -29,11 +33,11 @@ public:
 
     explicit WadFile(const PaletteFile *paletteFile);
 
-    QString loadFromFile(const QString &inputPath, QStringList *generatedFiles);
+    QString extract(const QString &wadPath, const QDir &outputPath, QStringList *generatedFiles);
 
 private:
     QString importEntry(QFile &file, const LumpEntry &entry, const QString &name, const QString &outputFilePath);
-    QString loadConcharsFromFile(const QString &inputPath, QStringList *generatedFiles);
+    QString splitConchars(const QString &concharsPath, const QDir &outputPath, QStringList *generatedFiles);
 
     const PaletteFile *m_paletteFile = nullptr;
 };

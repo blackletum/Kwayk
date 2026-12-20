@@ -1,17 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import QtQuick3D
 import QtQuick3D.JoltPhysics
+import QtQuick3D.RecastNavigation
 import QtQuick3D.SpatialAudio
 
-import Backend
-import Kwayk.Ui as Ui
-import Kwayk.Game as Game
+import Kwayk.Core
+import WebSpatialAudio
 
-import "../js/keys.js" as Key
+import "js/keys.js" as Key
 
 Item {
     id: root
+
+    readonly property int maxNumDynamicLights: 32
 
     readonly property int noneState: 0
     readonly property int loadingState: 1
@@ -19,17 +25,25 @@ Item {
     readonly property int menuState: 3
 
     readonly property alias view: view
-    readonly property alias ui: ui
+    readonly property alias ui: uiLoader.item
     readonly property alias physicsSystem: physicsSystem
+    readonly property alias navigationSystem: navigationSystem
     readonly property alias contactListener: contactListener
-    readonly property alias playerController: playerController
+    readonly property alias playerController: playerControllerLoader.item
     readonly property alias audioEngine: audioEngineLoader.item
+    readonly property alias audioRoom: audioRoomLoader.item
     readonly property alias worldLoader: view.worldLoader
     readonly property alias viewModelRenderer: viewModelRenderer
+    readonly property alias settings: settings
+    readonly property alias modSystem: modSystem
 
-    readonly property var cmds : cmds
-    readonly property var vars : vars
-    readonly property var game : game
+    readonly property alias game: gameLoader.item
+    readonly property alias gameConsole: gameConsole
+
+    property Component gameComponent
+    property Component playerControllerComponent
+    property Component uiComponent
+    property Component backtileComponent
 
     property int explicitTextureWidth: 1024
     property int explicitTextureHeight: 768
@@ -41,18 +55,21 @@ Item {
 
     property real time: 0
     property real frameTime: 0
+    property int settleSteps: 0
 
     property real brightness: 0.0
     property real contrast: 0.0
     property real saturation: 0.0
+    property real exposure: 0.0
 
     property int serverflags: 0
     property int currentState: noneState
+    readonly property bool gameRunning: player !== null
+    readonly property bool audioPaused: currentState !== gameState && world !== null
 
     property var keysDown: ({})
     property var keyBindings: ({})
-
-    signal physics();
+    property bool showFps: false
 
     focus: true
 
@@ -63,11 +80,39 @@ Item {
         saturation: root.saturation
     }
 
+    Component.onCompleted: {
+        modSystem.discover()
+        modSystem.start("LQ")
+    }
+
     onCurrentStateChanged: {
-        if (currentState === gameState)
+        if (currentState === gameState) {
             mouseController.grabMouse(app);
-        else
+            physicsSystem.running = true;
+        } else {
             mouseController.releaseMouse(app);
+            physicsSystem.running = false;
+        }
+    }
+
+    Binding {
+        target: SoundPool
+        property: "paused"
+        value: root.audioPaused
+    }
+
+    Binding {
+        target: Music
+        property: "paused"
+        value: root.audioPaused
+    }
+
+    FrameAnimation {
+        running: root.currentState === root.menuState
+        onTriggered: {
+            mouseController.update();
+            ui?.processInput();
+        }
     }
 
     TapHandler {
@@ -75,20 +120,18 @@ Item {
         onTapped: mouseController.grabMouse(app)
     }
 
-    Game.Game {
-        id: game
-    }
-
-    Image {
+    Loader {
         anchors.fill: parent
-        source: "qrc:/Assets/images/BACKTILE.png"
-        fillMode: Image.Tile
+        asynchronous: false
+        sourceComponent: root.backtileComponent
     }
 
     View {
         id: view
 
         anchors.centerIn: parent
+
+        visible: currentState !== loadingState
 
         width: Math.min(root.width, root.height * root.aspectRatio)
         height: Math.min(root.height, root.width / root.aspectRatio)
@@ -110,17 +153,66 @@ Item {
         ]
     }
 
-    Ui.Ui {
-        id: ui
+    Binding {
+        target: view.env
+        property: "exposure"
+        value: root.exposure
+    }
+
+    Loader {
+        id: uiLoader
         anchors.fill: view
+        asynchronous: false
+        sourceComponent: root.uiComponent
     }
 
-    Cmds {
-        id: cmds
+    Console {
+        id: gameConsole
     }
 
-    Vars {
-        id: vars
+    Settings {
+        id: settings
+    }
+
+    FpsOverlay {
+        fps: view.renderStats.fps
+        anchors.left: view.left
+        anchors.top: view.top
+        anchors.leftMargin: 20
+        anchors.topMargin: 20
+        z: 100
+        visible: root.showFps
+    }
+
+    Connections {
+        target: vars
+        function onValueChanged(name, value) {
+            if (name === "showfps")
+                showFps = value != 0;
+        }
+    }
+
+    ModSystem {
+        id: modSystem
+
+        onMessage: (text, type) => gameConsole.conPrint(text, type)
+        onAboutToStart: {
+            if (player || world)
+                cmds.command = "disconnect\n"
+        }
+        onAboutToInitialize: resetForMod()
+    }
+
+    Loader {
+        id: gameLoader
+        asynchronous: false
+        sourceComponent: root.gameComponent
+    }
+
+    Loader {
+        id: playerControllerLoader
+        asynchronous: false
+        sourceComponent: root.playerControllerComponent
     }
 
     ObjectLayerPairFilter {
@@ -139,26 +231,31 @@ Item {
         id: contactListener
     }
 
+    NavigationSystem {
+        id: navigationSystem
+        scene: view.scene
+    }
+
     PhysicsSystem {
         id: physicsSystem
         scene: view.scene
-        running: true
+        running: false
         gravity: Qt.vector3d(0, -vars.sv_gravity.value / 100, 0)
         contactListener: contactListener
         objectLayerPairFilter: objectLayerPairFilter
         broadPhaseLayer: broadPhaseLayer
         objectVsBroadPhaseLayerFilter: objectVsBroadPhaseLayerFilter
-        onBeforeFrameDone: (deltaTime) => {
+        settings: PhysicsSettings {
+            penetrationSlop: 0.005
+        }
+        onBeforeStep: (deltaTime) => {
             mouseController.update();
-            switch (currentState) {
-            case gameState:
-                hostFrame(deltaTime);
-                break;
-            case menuState:
-                ui.processInput();
-                break;
-            }
-            physics();
+            hostFrame(settleSteps > 0 ? 0.1 : deltaTime);
+            world?.physics();
+        }
+        onFrameDone: (deltaTime) => {
+            if (--settleSteps === 0)
+                hostStarted();
         }
     }
 
@@ -195,25 +292,53 @@ Item {
         sourceComponent: Qt.platform.os !== "wasm" ? audioListenerComponent : webAudioListenerComponent
     }
 
+    Component {
+        id: audioRoomComponent
+        AudioRoom {
+            dimensions: Qt.vector3d(20000, 20000, 20000)
+            leftMaterial: AudioRoom.Uniform
+            rightMaterial: AudioRoom.Uniform
+            frontMaterial: AudioRoom.Uniform
+            backMaterial: AudioRoom.Uniform
+            floorMaterial: AudioRoom.Uniform
+            ceilingMaterial: AudioRoom.Uniform
+            reflectionGain: 0
+            reverbGain: 0
+        }
+    }
 
-    PlayerController {
-        id: playerController
+    Component {
+        id: webAudioRoomComponent
+        WebAudioRoom {
+            dimensions: Qt.vector3d(20000, 20000, 20000)
+            reflectionGain: 0
+            reverbGain: 0
+        }
+    }
+
+    Loader3D {
+        id: audioRoomLoader
+        position: view.camera.position.times(100)
+        sourceComponent: Qt.platform.os !== "wasm" ? audioRoomComponent : webAudioRoomComponent
     }
 
     Connections {
         target: worldLoader
 
         function onStatusChanged() {
-            time = 0;
+            time = 1.0;
             frameTime = 0;
+            settleSteps = 0;
             world = null;
             player = null;
-            playerController.reset();
+            playerController?.reset();
+            SoundPool.occlusionIntensity = 0;
+            if (worldLoader.status !== Loader3D.Ready)
+                viewModelRenderer.model = null;
             view.blendEffect.color = Qt.rgba(0, 0, 0, 0);
-            view.particles.reset();
-            ui.menu.clear();
-            ui.centerString.clear();
-            ui.centerStringIntermission.clear();
+            view.blendEffect.modulate = false;
+            ui?.menu?.clear();
+            ui?.hud?.clear();
             switch (worldLoader.status) {
             case Loader3D.Ready:
                 world = worldLoader.item;
@@ -225,12 +350,9 @@ Item {
                     return;
                 }
                 world.name = game.mapname;
-                view.transitionEffect.start();
-                currentState = gameState;
-                ui.conPrint("--------------------------------------------------------------\n", "system")
-                ui.conPrint(" \n");
-                ui.conPrint(`${world.displayName}\n`, "system")
-                console.log("Host started.");
+                console.log("map loaded:", game.mapname);
+                currentState = loadingState;
+                settleSteps = 4;
                 physicsSystem.running = true;
                 break;
             case Loader3D.Loading:
@@ -239,23 +361,44 @@ Item {
                 break;
             case Loader3D.Null:
                 currentState = menuState;
-                physicsSystem.running = true;
                 break;
             case Loader3D.Error:
-                ui.conPrint(`Couldn't load map ${game.mapname}\n`, "warning")
+                gameConsole.conPrint(`Couldn't load map ${game.mapname}\n`, "warning")
                 currentState = menuState;
-                physicsSystem.running = true;
                 break;
             }
         }
+    }
+
+    function resetForMod() {
+        cmds.clear();
+        vars.clear();
+        gameConsole.registerCommands();
+
+        currentState = noneState;
+        view.env.effects = [];
+        uiComponent = null;
+        playerControllerComponent = null;
+        backtileComponent = null;
+        gameComponent = null;
+        viewModelRenderer.model = null;
+        settings.updateEffects()
+    }
+
+    function hostStarted() {
+        currentState = gameState;
+        gameConsole.conPrint("--------------------------------------------------------------\n", "system")
+        gameConsole.conPrint(" \n");
+        gameConsole.conPrint(`${world.displayName}\n`, "system")
+        console.log("Host started.");
     }
 
     function hostFrame(timestamp) {
         frameTime = timestamp;
         time += frameTime;
 
-        playerController.processInput();
-        ui.processInput();
+        playerController?.processInput();
+        ui?.processInput();
     }
 
     Connections {
@@ -287,8 +430,13 @@ Item {
 
         keysDown[key] = down;
 
+        if (down && ui?.capturingKey)
+            return;
+
         if (key === Qt.Key_Escape) {
             if (!down)
+                return;
+            if (!ui)
                 return;
             if (currentState === menuState)
                 ui.handleKeyEvent({ key: key }, down);
@@ -307,7 +455,7 @@ Item {
             return;
         }
 
-        if ((currentState === gameState && (!ui.consoleVisible || !Key.consoleKeys.has(key)))
+        if ((currentState === gameState && (!gameConsole.consoleVisible || !Key.consoleKeys.has(key)))
                 || (currentState === menuState && !Key.consoleKeys.has(key))) {
             kb = keyBindings[key];
             if (kb) {
@@ -325,7 +473,7 @@ Item {
         if (!down)
             return;
 
-        if (currentState === menuState && !ui.consoleVisible)
-            ui.handleKeyEvent({ key: key });
+        if (currentState === menuState && !gameConsole.consoleVisible)
+            ui?.handleKeyEvent({ key: key });
     }
 }

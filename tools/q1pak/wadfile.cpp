@@ -1,3 +1,6 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "wadfile.h"
 #include "palettefile.h"
 
@@ -19,12 +22,11 @@ WadFile::WadFile(const PaletteFile *paletteFile)
 {
 }
 
-QString WadFile::loadFromFile(const QString &inputPath, QStringList *generatedFiles)
+QString WadFile::extract(const QString &wadPath, const QDir &outputPath, QStringList *generatedFiles)
 {
-    const auto &fileName = inputPath + u"gfx.wad"_s;
-    QFile file(fileName);
+    QFile file(wadPath);
     if (!file.open(QIODevice::ReadOnly))
-        return u"gfx.wad open error"_s;
+        return u"wad open error: %1"_s.arg(wadPath);
 
     QDataStream stream(&file);
     stream.setByteOrder(QDataStream::LittleEndian);
@@ -35,35 +37,35 @@ QString WadFile::loadFromFile(const QString &inputPath, QStringList *generatedFi
     if (header.ident != Wad2Magic)
         return u"Incorrect WAD2 ident: %1"_s.arg(header.ident);
 
-    QString outputPath = inputPath;
-    if (!outputPath.endsWith("/"))
-        outputPath += "/";
+    if (!outputPath.exists() && !outputPath.mkpath(u"."_s))
+        return u"Failed to create directory: %1"_s.arg(outputPath.path());
 
-    outputPath += u"gfxwad/"_s;
-    QDir outputDirectory(outputPath);
-    if (!outputDirectory.exists()) {
-        if (!outputDirectory.mkpath("."))
-            return u"Failed to create directory for file: %1"_s.arg(outputPath);
-    }
-
+    QString concharsPath;
     stream.device()->seek(header.offset);
     for (qint32 i = 0; i < header.numLumps; ++i) {
         LumpEntry entry;
         stream >> entry;
 
         const auto offset = file.pos();
-
         const QString &name = QString::fromLatin1(entry.data);
-        QString outputFilePath = outputPath + name + u".png"_s;
-        importEntry(file, entry, name, outputFilePath);
+        const QString outputFilePath = outputPath.absoluteFilePath(name + u".png"_s);
+        const auto error = importEntry(file, entry, name, outputFilePath);
+        if (!error.isEmpty())
+            return error;
 
         if (generatedFiles)
             *generatedFiles << outputFilePath;
 
+        if (name == u"CONCHARS")
+            concharsPath = outputFilePath;
+
         file.seek(offset);
     }
 
-    return loadConcharsFromFile(inputPath, generatedFiles);
+    if (!concharsPath.isEmpty())
+        return splitConchars(concharsPath, outputPath, generatedFiles);
+
+    return {};
 }
 
 QString WadFile::importEntry(QFile &file, const LumpEntry &entry, const QString &name, const QString &outputFilePath)
@@ -95,29 +97,27 @@ QString WadFile::importEntry(QFile &file, const LumpEntry &entry, const QString 
     imageData.resize(4 * pic.size());
     auto *out = reinterpret_cast<quint32 *>(imageData.data());
     for (int i = 0; i < pic.size(); ++i) {
-        const quint8 index = pic[i];
+        const quint8 index = static_cast<quint8>(pic[i]);
         *out++ = table[index];
     }
 
     QImage img(reinterpret_cast<const quint8 *>(imageData.data()), width, height, QImage::Format_RGBA8888);
     if (!img.save(outputFilePath, "png"))
-        return u"Could not save gfx: %1.png"_s.arg(outputFilePath);
+        return u"Could not save gfx: %1"_s.arg(outputFilePath);
 
-    return QString();
+    return {};
 }
 
-QString WadFile::loadConcharsFromFile(const QString &inputPath, QStringList *generatedFiles)
+QString WadFile::splitConchars(const QString &concharsPath, const QDir &outputPath, QStringList *generatedFiles)
 {
-    const auto &fileName = inputPath + u"gfxwad/CONCHARS.png"_s;
-
     QImage img;
-    if (!img.load(fileName))
+    if (!img.load(concharsPath))
         return u"CONCHARS.png open error"_s;
 
     for (int i = 0; i < 16; ++i) {
         for (int j = 0; j < 16; ++j) {
             const auto img2 = img.copy(j * 8, i * 8, 8, 8);
-            const auto outputFilePath = inputPath + u"gfxwad/CONCHARS_%1.png"_s.arg(i * 16 + j);
+            const auto outputFilePath = outputPath.absoluteFilePath(u"CONCHARS_%1.png"_s.arg(i * 16 + j));
             if (!img2.save(outputFilePath, "png"))
                 return u"Failed to save file: %1"_s.arg(outputFilePath);
 
@@ -126,7 +126,7 @@ QString WadFile::loadConcharsFromFile(const QString &inputPath, QStringList *gen
         }
     }
 
-    return QString();
+    return {};
 }
 
 QDataStream &operator>>(QDataStream &stream, WadFile::WadHeader &header)

@@ -1,5 +1,10 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef MODFILE_H
 #define MODFILE_H
+
+#include "clipmesh.h"
 
 #include <QVector>
 #include <QVector3D>
@@ -10,21 +15,13 @@
 
 #include <assimp/scene.h>
 
-#include <CGAL/Polyhedron_3.h>
 #include <CGAL/convex_hull_3.h>
-#include <CGAL/Plane_3.h>
-#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
 
 class PaletteFile;
 
 struct aiNode;
 struct aiMesh;
 struct aiMaterial;
-
-typedef CGAL::Exact_predicates_inexact_constructions_kernel K;
-typedef CGAL::Polyhedron_3<K> Polyhedron;
-typedef K::Point_3 Point_3;
-typedef K::Plane_3 Plane_3;
 
 class ModFile
 {
@@ -195,6 +192,8 @@ public:
         qint32 firstclipnode;
         qint32 lastclipnode;
         QVector<Polyhedron> subsets[5]; // 0: solid, 1: lava, 2: slime, 3: water, 4: sky
+        QVector<Polyhedron> emptySubsets;
+        QVector<QVector3D> clipTriangles;
     };
 
     static constexpr qint32 MAX_MAP_HULLS = 4;
@@ -209,6 +208,7 @@ public:
         qint32 visleafs;
         QVector<Subset> subsets[6]; // 0: solid, 1: lava, 2: slime, 3: tele, 4: water, 5: sky
         Hull hull0;
+        Hull hull1;
     };
 
     enum TexPref
@@ -240,6 +240,7 @@ private:
 
     QString saveScene(const QString &outputFile, QStringList *generatedFiles);
     QString saveHullScene(const QString &outputFile, QStringList *generatedFiles);
+    QString saveClipScene(const QString &outputFile, QStringList *generatedFiles);
 
     QString saveEntitiesString(const QString &outputFile, QStringList *generatedFiles);
     QString saveSubModelsExtents(const QString &outputFile, QStringList *generatedFiles);
@@ -271,7 +272,7 @@ private:
     void calculateSurfaceExtents(Surface &surface) const;
 
     void makeHull0();
-    void calculateHullShapes(Hull *hull, int num, QVector<aiPlane> &planes);
+    void calculateHullShapes(Hull *hull, int num, QVector<aiPlane> &planes, bool emptyOnly = false);
 
     QImage createTexture(const QByteArray &pixels, int width, int height, TexPref flags = TexPref::None) const;
 
@@ -287,6 +288,7 @@ private:
     QVector<qint32> m_surfaceEdges;
     QVector<Surface> m_surfaces;
     QVector<Texture> m_textures;
+    QHash<QString, QString> m_textureFiles;
     QVector<Plane> m_planes;
     QVector<TexInfo> m_texInfos;
     QByteArray m_lightData;

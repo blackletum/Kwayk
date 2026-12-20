@@ -1,3 +1,6 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -18,8 +21,10 @@
 #include <assimp/Exceptional.h>
 
 #include "modfile.h"
+#include "clipmesh.h"
 #include "palettefile.h"
 #include "geometryhelpers.h"
+#include "mathutils.h"
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -78,10 +83,26 @@ static constexpr quint32 PsdiMagic = makeMagic("PSDI");
 static constexpr qint32 AliasVersion = 6;
 static constexpr qint32 MaxSkins = 32;
 
+// Windows has no '*' in file names
+static QString textureFileStem(const QString &name)
+{
+    QString stem = name;
+    stem.replace(u'*', u'!');
+    return stem;
+}
+
 static constexpr qint32 LMBLOCK_WIDTH = 1024;
 static constexpr qint32 LMBLOCK_HEIGHT = 1024;
 static constexpr qint32 MAX_LIGHTMAPS = 4;
 static constexpr qint32 LIT_LMBLOCK_WIDTH = LMBLOCK_WIDTH * MAX_LIGHTMAPS;
+
+static QMatrix4x4 quakeToQtMatrix()
+{
+    QMatrix4x4 m;
+    m.rotate(90, 0, 1, 0);
+    m.rotate(-90, 1, 0, 0);
+    return m;
+}
 
 ModFile::ModFile(const PaletteFile *paletteFile)
     : m_paletteFile{paletteFile}
@@ -315,6 +336,10 @@ QString ModFile::saveBrush(const QString &outputFile, QStringList *generatedFile
     if (!errorString.isEmpty())
         return errorString;
 
+    errorString = saveClipScene(outputFile, generatedFiles);
+    if (!errorString.isEmpty())
+        return errorString;
+
     errorString = saveEntitiesString(outputFile, generatedFiles);
     if (!errorString.isEmpty())
         return errorString;
@@ -326,6 +351,39 @@ QString ModFile::saveBrush(const QString &outputFile, QStringList *generatedFile
     return errorString;
 }
 
+// +0name..+9name, +aname..+jname alternate
+static bool isAnimationFrame(const QString &name)
+{
+    if (name.size() < 3 || name[0] != u'+')
+        return false;
+    const auto c = name[1].toLower();
+    return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'j');
+}
+
+static int animationFrame(const QString &name)
+{
+    const auto c = name[1].toLower();
+    return c.isDigit() ? c.unicode() - u'0' : c.unicode() - u'a';
+}
+
+static QString animationSequence(const QString &name)
+{
+    const auto kind = name[1].isDigit() ? u"+0"_s : u"+a"_s;
+    return kind + name.mid(2).toLower();
+}
+
+static QImage animationStrip(const QVector<QImage> &frames)
+{
+    const auto size = frames.constFirst().size();
+    QImage strip(size.width() * frames.size(), size.height(), QImage::Format_RGBA8888);
+    QPainter painter(&strip);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    for (int i = 0; i < frames.size(); ++i)
+        painter.drawImage(QRect(QPoint(i * size.width(), 0), size), frames[i]);
+    painter.end();
+    return strip;
+}
+
 QString ModFile::saveTextures(const QString &outputFile, QStringList *generatedFiles)
 {
     QFileInfo fileInfo(outputFile);
@@ -335,12 +393,65 @@ QString ModFile::saveTextures(const QString &outputFile, QStringList *generatedF
             return u"Failed to create directory: %1"_s.arg(outputDirectory.absolutePath());
     }
 
-    for (const auto &texture : std::as_const(m_textures)) {
-        const auto &image = texture.image;
-        if (texture.name.isEmpty())
+    QHash<QString, QVector<int>> animations;
+    QHash<QString, int> textureIndexes;
+    for (int i = 0; i < m_textures.size(); ++i) {
+        const auto &name = m_textures[i].name;
+        textureIndexes[name] = i;
+        if (!isAnimationFrame(name) || name.endsWith(u"_glow"_s))
             continue;
+        auto &frames = animations[animationSequence(name)];
+        const int frame = animationFrame(name);
+        if (frames.size() <= frame)
+            frames.resize(frame + 1, -1);
+        frames[frame] = i;
+    }
 
-        const auto &outputFilePath = outputDirectory.absolutePath() + "/" + texture.name + u".png"_s;
+    m_textureFiles.clear();
+    QList<QPair<QString, QImage>> images;
+    for (const auto &texture : std::as_const(m_textures)) {
+        if (texture.name.isEmpty() || isAnimationFrame(texture.name))
+            continue;
+        m_textureFiles[texture.name] = texture.name;
+        images << qMakePair(texture.name, texture.image);
+    }
+
+    for (const auto &sequence : std::as_const(animations)) {
+        QVector<int> frames;
+        for (int index : sequence) {
+            if (index < 0)
+                qWarning() << "missing animation frame of" << sequence;
+            else
+                frames << index;
+        }
+        const auto &first = m_textures[frames.constFirst()];
+
+        QVector<QImage> colors;
+        QVector<QImage> glows;
+        bool glowing = false;
+        for (int index : std::as_const(frames)) {
+            const auto &texture = m_textures[index];
+            m_textureFiles[texture.name] = first.name;
+            colors << texture.image;
+
+            // black in the strip
+            const int glowIndex = textureIndexes.value(texture.name + u"_glow"_s, -1);
+            QImage glow(first.image.size(), QImage::Format_RGBA8888);
+            glow.fill(Qt::black);
+            if (glowIndex >= 0) {
+                glow = m_textures[glowIndex].image;
+                glowing = true;
+            }
+            glows << glow;
+        }
+
+        images << qMakePair(first.name, animationStrip(colors));
+        if (glowing)
+            images << qMakePair(first.name + u"_glow"_s, animationStrip(glows));
+    }
+
+    for (const auto &[name, image] : std::as_const(images)) {
+        const auto &outputFilePath = outputDirectory.absolutePath() + "/" + textureFileStem(name) + u".png"_s;
         if (!image.save(outputFilePath, "png"))
             return u"File open error %1.png"_s.arg(m_name);
 
@@ -424,8 +535,8 @@ QString ModFile::saveScene(const QString &outputFile, QStringList *generatedFile
 
     try {
         Assimp::Exporter exporter;
-        auto outputFilePath = outputDirectory.absolutePath() + "/" + m_name + u"_map.dae"_s;
-        exporter.Export(scene, "collada", outputFilePath.toStdString(), aiProcess_OptimizeMeshes | aiProcess_FlipWindingOrder | aiProcess_FlipUVs);
+        auto outputFilePath = outputDirectory.absolutePath() + "/" + m_name + u"_map.gltf"_s;
+        exporter.Export(scene, "gltf2", outputFilePath.toStdString(), aiProcess_OptimizeMeshes | aiProcess_FlipWindingOrder | aiProcess_FlipUVs);
 
         if (generatedFiles)
             *generatedFiles << outputFilePath;
@@ -447,8 +558,7 @@ void ModFile::addSceneMeshes(QVector<Subset> subsets, const QString &name, QVect
         return a.texInfo->texture->name < b.texInfo->texture->name;
     });
 
-    QMatrix4x4 rot;
-    rot.rotate(-90, 1, 0, 0);
+    const QMatrix4x4 rot = quakeToQtMatrix();
 
     auto *node = new aiNode();
     node->mNumMeshes = subsets.size();
@@ -494,7 +604,8 @@ void ModFile::addSceneMeshes(QVector<Subset> subsets, const QString &name, QVect
         matName.Set(texInfo->texture->name.toStdString());
         material->AddProperty(&matName, AI_MATKEY_NAME);
 
-        auto texName = u"images/%1.png"_s.arg(texInfo->texture->name);
+        const auto fileName = m_textureFiles.value(texInfo->texture->name, texInfo->texture->name);
+        auto texName = u"images/%1.png"_s.arg(textureFileStem(fileName));
         matName.Set(texName.toStdString());
         material->AddProperty(&matName, AI_MATKEY_TEXTURE_DIFFUSE(0));
 
@@ -559,8 +670,8 @@ QString ModFile::saveHullScene(const QString &outputFile, QStringList *generated
 
     try {
         Assimp::Exporter exporter;
-        auto outputFilePath = outputDirectory.absolutePath() + "/" + m_name + u"_map_hull0.dae"_s;
-        exporter.Export(scene, "collada", outputFilePath.toStdString(), aiProcess_OptimizeMeshes);
+        auto outputFilePath = outputDirectory.absolutePath() + "/" + m_name + u"_map_hull0.gltf"_s;
+        exporter.Export(scene, "gltf2", outputFilePath.toStdString(), aiProcess_OptimizeMeshes);
 
         if (generatedFiles)
             *generatedFiles << outputFilePath;
@@ -571,6 +682,28 @@ QString ModFile::saveHullScene(const QString &outputFile, QStringList *generated
     delete scene;
 
     return errorString;
+}
+
+QString ModFile::saveClipScene(const QString &outputFile, QStringList *generatedFiles)
+{
+    if (m_subModels.isEmpty())
+        return {};
+    const auto &triangles = m_subModels[0].hull1.clipTriangles;
+    if (triangles.isEmpty())
+        return {};
+
+    const QFileInfo fileInfo(outputFile);
+    const QDir outputDirectory = fileInfo.absoluteDir().absolutePath() + "/" + m_name;
+    if (!outputDirectory.exists()) {
+        if (!outputDirectory.mkpath("."))
+            return u"Failed to create directory: %1"_s.arg(outputDirectory.absolutePath());
+    }
+
+    const auto outputFilePath = outputDirectory.absoluteFilePath(m_name + u"_map_clip.gltf"_s);
+    const auto error = saveClipMesh(triangles, m_name, outputFilePath);
+    if (error.isEmpty() && generatedFiles)
+        *generatedFiles << outputFilePath;
+    return error;
 }
 
 QString ModFile::saveEntitiesString(const QString &outputFile, QStringList *generatedFiles)
@@ -609,8 +742,7 @@ QString ModFile::saveSubModelsExtents(const QString &outputFile, QStringList *ge
 
     const auto outputFilePath = outputDirectory.absolutePath() + "/" + m_name + u"_extents.txt"_s;
 
-    QMatrix4x4 rot;
-    rot.rotate(-90, 1, 0, 0);
+    const QMatrix4x4 rot = quakeToQtMatrix();
 
     QFile file(outputFilePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
@@ -650,8 +782,7 @@ void ModFile::addSceneHullMeshes(const QVector<Polyhedron> &subsets, const QStri
     if (subsets.isEmpty())
         return;
 
-    QMatrix4x4 rot;
-    rot.rotate(-90, 1, 0, 0);
+    const QMatrix4x4 rot = quakeToQtMatrix();
 
     auto *node = new aiNode();
     node->mNumMeshes = subsets.size();
@@ -749,6 +880,16 @@ void ModFile::loadBrushModel(QDataStream &stream)
         planes.push_back(aiPlane( 0,  1,  0, bm.maxs[1]));
         planes.push_back(aiPlane( 0,  0,  1, bm.maxs[2]));
         calculateHullShapes(&bm.hull0, bm.hull0.firstclipnode, planes);
+        if (i == 0) {
+            calculateHullShapes(&bm.hull1, bm.hull1.firstclipnode, planes, true);
+            bm.hull1.clipTriangles = buildClipTriangles(bm.hull1.emptySubsets, bm.hull0.subsets[0],
+                                                        bm.mins, bm.maxs,
+                                                        QVector3D(-16, -16, -24), QVector3D(16, 16, 32));
+
+            qDebug() << "hull1: root" << bm.hull1.firstclipnode
+                     << "empty subsets" << bm.hull1.emptySubsets.size()
+                     << "clip triangles" << bm.hull1.clipTriangles.size() / 3;
+        }
     }
 
     buildLightmaps();
@@ -1072,6 +1213,13 @@ void ModFile::loadSubModels(QDataStream &stream, const Lump &lump)
 
         out.hull0 = m_hull0;
         out.hull0.firstclipnode = in.headnode[0];
+
+        out.hull1.clipnodes = m_clipNodes[1].constData();
+        out.hull1.planes = m_planes.constData();
+        out.hull1.firstclipnode = in.headnode[1];
+        out.hull1.lastclipnode = m_clipNodes[1].size() - 1;
+        if (out.hull1.firstclipnode > out.hull1.lastclipnode)
+            qFatal("ModFile::loadSubModels: hull1 root out of bounds");
     }
 }
 
@@ -1428,7 +1576,7 @@ void ModFile::buildSurfaceDisplayList(const Surface &surface, Subset &subset)
             texCoords[0].setX((s + texInfo->vecs[0][3] - surface.texturemins[0] + surface.light_s * 16 + 8) / (LMBLOCK_WIDTH * 16));
             texCoords[0].setY((t + texInfo->vecs[1][3] - surface.texturemins[1] + surface.light_t * 16 + 8) / (LMBLOCK_HEIGHT * 16));
         } else {
-            texCoords[0] = texCoords[1];
+            texCoords[0] = QVector2D(-1, texCoords[1].y());
         }
 
         Vertex vertex;
@@ -1510,11 +1658,12 @@ void ModFile::makeHull0()
     }
 }
 
-void ModFile::calculateHullShapes(Hull *hull, int nodeNum, QVector<aiPlane> &planes)
+void ModFile::calculateHullShapes(Hull *hull, int nodeNum, QVector<aiPlane> &planes, bool emptyOnly)
 {
     // check for empty
     if (nodeNum < 0) {
-        if (nodeNum != static_cast<int>(Contents::Empty)) {
+        const bool empty = nodeNum == static_cast<int>(Contents::Empty);
+        if (empty == emptyOnly) {
             const auto &points = compute_convex_mesh_points(planes);
             if (points.size() < 3)
                 return;
@@ -1525,6 +1674,11 @@ void ModFile::calculateHullShapes(Hull *hull, int nodeNum, QVector<aiPlane> &pla
 
             Polyhedron polyhedron;
             CGAL::convex_hull_3(vertexes.begin(), vertexes.end(), polyhedron);
+
+            if (emptyOnly) {
+                hull->emptySubsets.push_back(polyhedron);
+                return;
+            }
 
             const auto contents = static_cast<Contents>(nodeNum);
             if (contents == Contents::Lava)
@@ -1546,20 +1700,12 @@ void ModFile::calculateHullShapes(Hull *hull, int nodeNum, QVector<aiPlane> &pla
     Plane plane = hull->planes[node.planenum];
 
     planes.push_back(aiPlane(-plane.normal.x(), -plane.normal.y(), -plane.normal.z(), -plane.dist));
-    calculateHullShapes(hull, node.children[0], planes);
+    calculateHullShapes(hull, node.children[0], planes, emptyOnly);
     planes.pop_back();
 
     planes.push_back(aiPlane(plane.normal.x(), plane.normal.y(), plane.normal.z(), plane.dist));
-    calculateHullShapes(hull, node.children[1], planes);
+    calculateHullShapes(hull, node.children[1], planes, emptyOnly);
     planes.pop_back();
-}
-
-static inline int nextPowerOfTwo(int value)
-{
-    int power = 1;
-    while (power < value)
-        power *= 2;
-    return power;
 }
 
 QImage ModFile::createTexture(const QByteArray &pixels, int width, int height, TexPref flags) const

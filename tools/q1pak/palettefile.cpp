@@ -1,3 +1,6 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "palettefile.h"
 
 #include <QFile>
@@ -27,10 +30,9 @@ QVector<quint32> PaletteFile::d8to24tableNobright() const
 
 QString PaletteFile::loadFromFile(const QString &inputPath)
 {
-    const auto &fileName = inputPath + u"gfx/palette.lmp"_s;
-    QFile file(fileName);
+    QFile file(inputPath);
     if (!file.open(QIODevice::ReadOnly))
-        return u"gfx/palette.lmp open error"_s;
+        return u"palette open error: %1"_s.arg(inputPath);
 
     QDataStream stream(&file);
     stream.setByteOrder(QDataStream::LittleEndian);

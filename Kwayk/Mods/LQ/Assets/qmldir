@@ -1,0 +1,44 @@
+module Kwayk.Mods.LQ.Assets
+prefer :/Kwayk/Mods/LQ/Assets/
+
+Start_map 1.0 maps/start/Start_map.qml
+Start_map_hull0 1.0 maps/start/Start_map_hull0.qml
+Start_map_clip 1.0 maps/start/Start_map_clip.qml
+Lq_e0m1_map 1.0 maps/lq_e0m1/Lq_e0m1_map.qml
+Lq_e0m1_map_hull0 1.0 maps/lq_e0m1/Lq_e0m1_map_hull0.qml
+Lq_e0m1_map_clip 1.0 maps/lq_e0m1/Lq_e0m1_map_clip.qml
+Lq_e0m2_map 1.0 maps/lq_e0m2/Lq_e0m2_map.qml
+Lq_e0m2_map_hull0 1.0 maps/lq_e0m2/Lq_e0m2_map_hull0.qml
+Lq_e0m2_map_clip 1.0 maps/lq_e0m2/Lq_e0m2_map_clip.qml
+Lq_e0m3_map 1.0 maps/lq_e0m3/Lq_e0m3_map.qml
+Lq_e0m3_map_hull0 1.0 maps/lq_e0m3/Lq_e0m3_map_hull0.qml
+Lq_e0m3_map_clip 1.0 maps/lq_e0m3/Lq_e0m3_map_clip.qml
+Lq_e0m4_map 1.0 maps/lq_e0m4/Lq_e0m4_map.qml
+Lq_e0m4_map_hull0 1.0 maps/lq_e0m4/Lq_e0m4_map_hull0.qml
+Lq_e0m4_map_clip 1.0 maps/lq_e0m4/Lq_e0m4_map_clip.qml
+Lq_e0m5_map 1.0 maps/lq_e0m5/Lq_e0m5_map.qml
+Lq_e0m5_map_hull0 1.0 maps/lq_e0m5/Lq_e0m5_map_hull0.qml
+Lq_e0m5_map_clip 1.0 maps/lq_e0m5/Lq_e0m5_map_clip.qml
+Lq_e0m6_map 1.0 maps/lq_e0m6/Lq_e0m6_map.qml
+Lq_e0m6_map_hull0 1.0 maps/lq_e0m6/Lq_e0m6_map_hull0.qml
+Lq_e0m6_map_clip 1.0 maps/lq_e0m6/Lq_e0m6_map_clip.qml
+Lq_e0m7_map 1.0 maps/lq_e0m7/Lq_e0m7_map.qml
+Lq_e0m7_map_hull0 1.0 maps/lq_e0m7/Lq_e0m7_map_hull0.qml
+Lq_e0m7_map_clip 1.0 maps/lq_e0m7/Lq_e0m7_map_clip.qml
+Lq_e0m8_map 1.0 maps/lq_e0m8/Lq_e0m8_map.qml
+Lq_e0m8_map_hull0 1.0 maps/lq_e0m8/Lq_e0m8_map_hull0.qml
+Lq_e0m8_map_clip 1.0 maps/lq_e0m8/Lq_e0m8_map_clip.qml
+
+B_batt0_map 1.0 maps/b_batt0/B_batt0_map.qml
+B_batt1_map 1.0 maps/b_batt1/B_batt1_map.qml
+B_bh10_map 1.0 maps/b_bh10/B_bh10_map.qml
+B_bh25_map 1.0 maps/b_bh25/B_bh25_map.qml
+B_bh100_map 1.0 maps/b_bh100/B_bh100_map.qml
+B_exbox2_map 1.0 maps/b_exbox2/B_exbox2_map.qml
+B_explob_map 1.0 maps/b_explob/B_explob_map.qml
+B_nail0_map 1.0 maps/b_nail0/B_nail0_map.qml
+B_nail1_map 1.0 maps/b_nail1/B_nail1_map.qml
+B_rock0_map 1.0 maps/b_rock0/B_rock0_map.qml
+B_rock1_map 1.0 maps/b_rock1/B_rock1_map.qml
+B_shell0_map 1.0 maps/b_shell0/B_shell0_map.qml
+B_shell1_map 1.0 maps/b_shell1/B_shell1_map.qml

@@ -1,50 +1,28 @@
+// Adapted from Quake, original code Copyright (C) 1996-2001 Id Software, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import QtQuick
 
-import "../js/keys.js" as Key
+import "js/keys.js" as Key
 
 Item {
     id: root
 
     property string command;
 
-    property var functions: ({
+    readonly property var builtinCommands: ({
         "exec": exec,
         "alias": alias_f,
         "bind": bind,
         "unbind": unbind,
         "unbindall": unbindall,
         "quit": quit,
-        "+moveup": playerController.upDown,
-        "-moveup": playerController.upUp,
-        "+movedown": playerController.downDown,
-        "-movedown": playerController.downUp,
-        "+left": playerController.leftDown,
-        "-left": playerController.leftUp,
-        "+right": playerController.rightDown,
-        "-right": playerController.rightUp,
-        "+forward": playerController.forwardDown,
-        "-forward": playerController.forwardUp,
-        "+back": playerController.backDown,
-        "-back": playerController.backUp,
-        "+lookup": playerController.lookupDown,
-        "-lookup": playerController.lookupUp,
-        "+lookdown": playerController.lookdownDown,
-        "-lookdown": playerController.lookdownUp,
-        "+strafe": playerController.strafeDown,
-        "-strafe": playerController.strafeUp,
-        "+moveleft": playerController.moveleftDown,
-        "-moveleft": playerController.moveleftUp,
-        "+moveright": playerController.moverightDown,
-        "-moveright": playerController.moverightUp,
-        "+speed": playerController.speedDown,
-        "-speed": playerController.speedUp,
-        "+attack": playerController.attackDown,
-        "-attack": playerController.attackUp,
-        "+use": playerController.useDown,
-        "-use": playerController.useUp,
-        "+jump": playerController.jumpDown,
-        "-jump": playerController.jumpUp,
+        "disconnect": disconnect,
     })
+
+    property var functions: Object.assign({}, builtinCommands)
+
+    property var scripts: ({})
 
     property var alias_: []
 
@@ -54,18 +32,29 @@ Item {
 
     onCommandChanged: execute();
 
-    function addCommand(name, command) {
+    function addCommand(name, command, replace) {
         if (vars.vars[name]) {
-            ui.conPrint(`AddCommand ${name} already defined as a var\n`, "warning");
+            gameConsole.conPrint(`AddCommand ${name} already defined as a var\n`, "warning");
             return;
         }
 
-        if (functions[name]) {
-            ui.conPrint(`AddCommand ${name} already defined\n`, "warning");
+        if (functions[name] && !replace) {
+            gameConsole.conPrint(`AddCommand ${name} already defined\n`, "warning");
             return;
         }
 
         functions[name] = command;
+    }
+
+    function removeCommand(name) {
+        if (!name || !functions[name])
+            return;
+
+        delete functions[name];
+    }
+
+    function clear() {
+        functions = Object.assign({}, builtinCommands);
     }
 
     function completeCommand(partial) {
@@ -138,19 +127,19 @@ Item {
 
     function exec(argv) {
         if (argv.length !== 2) {
-            ui.conPrint("exec <filename> : execute a script file\n");
+            gameConsole.conPrint("exec <filename> : execute a script file\n");
             return;
         }
 
-        ui.conPrint(`execing ${argv[1]}\n`);
-        command = game.scripts[argv[1]] || "";
+        gameConsole.conPrint(`execing ${argv[1]}\n`);
+        command = scripts[argv[1]] || "";
     }
 
     function alias_f(argv) {
         if (argv.length === 1) {
-            ui.conPrint("Current alias commands:\n")
+            gameConsole.conPrint("Current alias commands:\n")
             for (let i = 0; i < alias_.length; ++i)
-                ui.conPrint(`${alias_[i].name} + " : " + ${alias_[i].value}\n`);
+                gameConsole.conPrint(`${alias_[i].name} + " : " + ${alias_[i].value}\n`);
         }
 
         const s = argv[1];
@@ -173,19 +162,19 @@ Item {
     function bind(argv) {
         const c = argv.length;
         if (c !== 2 && c !== 3) {
-            ui.conPrint("bind <key> [command] : attach a command to a key\n");
+            gameConsole.conPrint("bind <key> [command] : attach a command to a key\n");
             return;
         }
         const b = Key.stringToKeynum(argv[1]);
         if (b === null) {
-            ui.conPrint(`"${argv[1]}" isn't a valid key\n`, "warning");
+            gameConsole.conPrint(`"${argv[1]}" isn't a valid key\n`, "warning");
             return;
         }
         if (c === 2) {
             if (keyBindings[b] !== null)
-                ui.conPrint(`"${argv[1]}" = "${keyBindings[b]}"\n`, "info");
+                gameConsole.conPrint(`"${argv[1]}" = "${keyBindings[b]}"\n`, "info");
             else
-                ui.conPrint(`"${argv[1]}" is not bound\n`, "warning");
+                gameConsole.conPrint(`"${argv[1]}" is not bound\n`, "warning");
             return;
         }
         let cmd = "";
@@ -200,12 +189,12 @@ Item {
 
     function unbind(argv) {
         if (argv.length !== 2) {
-            ui.conPrint("unbind <key> : remove commands from a key\n");
+            gameConsole.conPrint("unbind <key> : remove commands from a key\n");
             return;
         }
         const b = Key.stringToKeynum(argv[1]);
         if (b === null) {
-            ui.conPrint(`"${argv[1]}" isn't a valid key\n`, "warning");
+            gameConsole.conPrint(`"${argv[1]}" isn't a valid key\n`, "warning");
             return;
         }
         const cmd = keyBindings[b];
@@ -220,6 +209,11 @@ Item {
 
     function quit(argv) {
         Qt.quit();
+    }
+
+    function disconnect() {
+        worldLoader.source = "";
+        currentState = menuState;
     }
 
     function parse(data) {

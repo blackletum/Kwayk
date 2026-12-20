@@ -1,9 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import QtQuick
 import QtQuick3D
 import QtQuick3D.Helpers
 import QtQuick3D.Effects
-
-import Backend
 
 import "Effects"
 
@@ -17,12 +17,8 @@ View3D {
     readonly property alias hdrBloomTonemap: hdrBloomTonemap
     readonly property alias depthOfField: depthOfField
     readonly property alias blendEffect: blendEffect
-    readonly property alias warpEffect: warpEffect
-    readonly property alias teleportEffect: teleportEffect
-    readonly property alias transitionEffect: transitionEffect
-    readonly property alias particles: particles
-    readonly property alias decals: decals
     readonly property alias worldLoader: worldLoader
+    property Texture spotLightCookie: null
 
     environment: ExtendedSceneEnvironment {
         id: env
@@ -38,7 +34,7 @@ View3D {
             depthEnabled: true
         }
 
-        effects: [ hdrBloomTonemap, depthOfField, blendEffect, warpEffect, teleportEffect, transitionEffect ]
+        effects: [ hdrBloomTonemap, depthOfField, blendEffect ]
     }
 
     HDRBloomTonemap {
@@ -67,43 +63,34 @@ View3D {
         id: blendEffect
     }
 
-    WarpEffect {
-        id: warpEffect
+    function calcVerticalFov(fovX) {
+        if (fovX < 1 || fovX > 179)
+            fovX = 90
+        if (explicitTextureWidth <= 0 || explicitTextureHeight <= 0)
+            return fovX
+        const x = explicitTextureWidth / Math.tan(fovX / 360 * Math.PI)
+        return Math.atan(explicitTextureHeight / x) * 360 / Math.PI
     }
 
-    TeleportEffect {
-        id: teleportEffect
-    }
-
-    TransitionEffect {
-        id: transitionEffect
-    }
-
-    Particles {
-        id: particles
-        running: false
-        time: main.time * 1000
-    }
-
-    Decals {
-        id: decals
+    function applyFov(fov) {
+        camera.fieldOfView = calcVerticalFov(fov)
     }
 
     PerspectiveCamera {
         id: camera
-        clipNear: 0.01
+        clipNear: 0.04
         clipFar: 50
     }
 
     DirectionalLight {
         id: light
-        eulerRotation.x: -45
-        eulerRotation.y: -45
-        ambientColor: Qt.rgba(1.0, 0.9, 0.9, 1.0)
+        eulerRotation: Qt.vector3d(-70, 45, 0)
+        ambientColor: Qt.rgba(0.8, 0.8, 0.8, 1.0)
         castsShadow: false
-        shadowFactor: 100
+        shadowFactor: 50
+        shadowMapFar: 50
         use32BitShadowmap: true
-        shadowBias: 0.1
+        shadowBias: 0.02
         softShadowQuality: Light.PCF16
         pcfFactor: 0.02
         csmNumSplits: 2
